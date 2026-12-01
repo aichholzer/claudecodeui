@@ -164,6 +164,15 @@ function getPlaywright(): any | null {
   }
 }
 
+/**
+ * Path of a system Chromium, from CLOUDCLI_BROWSER_USE_EXECUTABLE_PATH. Playwright bundles a
+ * glibc build of Chromium, and `playwright install-deps` needs apt-get. On any other host
+ * (Alpine, for one) the OS package provides the browser and this variable names its binary.
+ */
+function getConfiguredChromiumPath(): string | null {
+  return process.env.CLOUDCLI_BROWSER_USE_EXECUTABLE_PATH?.trim() || null;
+}
+
 function getMcpCommand(): { command: string; args: string[] } {
   const mcpScriptPath = path.join(__dirname, 'browser-use-mcp.js');
   if (fs.existsSync(mcpScriptPath)) {
@@ -218,6 +227,14 @@ function probeRuntime(): RuntimeProbe {
     chromiumInstalled: false,
     chromiumExecutablePath: null,
   };
+
+  // A configured system Chromium is checked on its own. It exists with or without Playwright.
+  const configuredChromiumPath = getConfiguredChromiumPath();
+  if (configuredChromiumPath) {
+    readiness.chromiumExecutablePath = configuredChromiumPath;
+    readiness.chromiumInstalled = fs.existsSync(configuredChromiumPath);
+    return readiness;
+  }
 
   if (!playwright) {
     return readiness;
@@ -321,6 +338,19 @@ async function installRuntime(): Promise<{ success: boolean; message: string }> 
     try {
       lastInstallMessage = 'Installing Playwright package...';
       await runCommand(npmCommand, ['install', '--no-save', '--no-package-lock', 'playwright']);
+
+      // The OS package manager owns a configured system Chromium and its libraries. Playwright
+      // has nothing left to install once the package itself is in place.
+      const configuredChromiumPath = getConfiguredChromiumPath();
+      if (configuredChromiumPath) {
+        if (!fs.existsSync(configuredChromiumPath)) {
+          lastInstallMessage = `Chromium was not found at ${configuredChromiumPath}. Install it with the system package manager, or correct CLOUDCLI_BROWSER_USE_EXECUTABLE_PATH.`;
+          return { success: false, message: lastInstallMessage };
+        }
+
+        lastInstallMessage = 'Browser runtime installed.';
+        return { success: true, message: lastInstallMessage };
+      }
 
       if (process.platform === 'linux') {
         lastInstallMessage = 'Installing Chromium system dependencies...';
@@ -604,9 +634,12 @@ export const browserUseService = {
     let browser: any | undefined;
     let context: any | undefined;
     let page: any;
+    const configuredChromiumPath = getConfiguredChromiumPath();
     const launchOptions = {
       headless: true,
       args: ['--disable-dev-shm-usage'],
+      // With no executablePath, Playwright launches its bundled Chromium.
+      ...(configuredChromiumPath ? { executablePath: configuredChromiumPath } : {}),
     };
     const contextOptions = {
       viewport: { width: 1440, height: 900 },
