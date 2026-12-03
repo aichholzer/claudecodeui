@@ -12,7 +12,7 @@ import { MermaidDiagram } from '@/modules/code-editor';
 import { MarkdownImage } from '@/modules/chat/transcript/MarkdownImage';
 import { normalizeInlineCodeFences } from '@/modules/chat/utils/chatFormatting';
 import { normalizeLatexDelimiters } from '@/modules/chat/utils/latexDelimiters';
-import { copyTextToClipboard } from '@/shared/utils';
+import { cn, copyTextToClipboard } from '@/shared/utils';
 import { SyntaxHighlighter } from '@/shared/syntaxHighlighter';
 import { usePaletteOps } from '@/modules/command-palette';
 import { buildSyntaxTheme } from '@/modules/chat/utils/syntaxHighlightTheme';
@@ -202,7 +202,7 @@ const CodeBlock = ({ node: _node, className, children, forceBlock, ...props }: C
         customStyle={{
           margin: 0,
           borderRadius: 0,
-          fontSize: '0.8125rem',
+          fontSize: '0.875em',
           lineHeight: 1.6,
           padding: '0.5rem 1rem 1rem',
           // The container owns the background so the label row and code read as one panel.
@@ -280,7 +280,7 @@ const markdownComponents = {
   table: ({ children }: { children?: React.ReactNode }) => (
     <div className="my-3 min-w-0 max-w-full overflow-x-auto rounded-lg border border-border">
       {/* Keep content-based column sizing; readable cell minimums overflow only this wrapper. */}
-      <table className="my-0 w-full table-auto border-collapse text-sm [&_code]:[overflow-wrap:anywhere]">{children}</table>
+      <table className="my-0 w-full table-auto border-collapse [&_code]:[overflow-wrap:anywhere]">{children}</table>
     </div>
   ),
   thead: ({ children }: { children?: React.ReactNode }) => <thead className="bg-muted/60">{children}</thead>,
@@ -405,7 +405,7 @@ export const MarkdownBody = memo(MarkdownBodyRenderer);
 /** Markdown in its own prose container. The form every non-streaming caller uses. */
 export const Markdown = memo(function Markdown({ children, className, breaks }: MarkdownProps) {
   return (
-    <div className={className}>
+    <div className={cn('chat-markdown', className)}>
       <MarkdownBody breaks={breaks}>{children}</MarkdownBody>
     </div>
   );
