@@ -49,7 +49,8 @@ export const IS_PLATFORM = process.env.VITE_IS_PLATFORM === 'true';
  * otherwise. The server forwards its whole environment to every CLI it
  * spawns, and the same override applies here. Used by the Claude settings
  * permissions service and the Claude auth adapter, which both read the file
- * the CLI reads. Evaluated on each call: tests change the environment.
+ * the CLI reads, and by the Auto learn module, which installs its session
+ * hook there. Evaluated on each call: tests change the environment.
  */
 export const resolveClaudeUserSettingsPath = (): string => {
   const configDirectory = process.env.CLAUDE_CONFIG_DIR?.trim();
