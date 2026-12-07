@@ -253,3 +253,14 @@ export const PROVIDER_PERMISSION_PREFERENCE_KEYS: Record<LLMProvider, UserPrefer
  * the layer is all that Escape does.
  */
 export const ESCAPE_LAYER_SELECTOR = '[data-escape-layer], [aria-modal="true"], [role="menu"]';
+
+// ---------------------------
+
+//----------------- AUTO LEARN ------------
+
+/**
+ * Window event fired after an Auto learn proposal was approved or dismissed in Settings.
+ * Dispatch it whenever the number of waiting proposals changes on this page, so the
+ * sidebar's count follows at once and does not wait for its next check.
+ */
+export const AUTO_LEARN_PROPOSALS_CHANGED_EVENT = 'auto-learn:proposals-changed';
