@@ -615,6 +615,8 @@ export const api = {
     status: () => get('/api/auto-learn'),
     update: (change: { enabled?: boolean; models?: Partial<Record<AutoLearnProvider, string>> }) =>
       put('/api/auto-learn', change),
+    // Records in Codex the approval the user gives for the installed session hook.
+    approveCodexHook: () => post('/api/auto-learn/codex-approval'),
   },
 
   plugins: {
