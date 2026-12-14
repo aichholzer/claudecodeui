@@ -75,6 +75,27 @@ const notFound = (): AppError => new AppError('This proposal is no longer waitin
   statusCode: 404,
 });
 
+/** A proposal's id, as the worker makes it and as a request may name it. It is the name of the proposal's file. */
+const PROPOSAL_ID = /^[A-Za-z0-9-]+$/;
+
+/**
+ * True for an error of a system call that failed, as a file that cannot be
+ * written gives one: Node names the call on such an error. An error without
+ * one, a fault of the code among them, is passed on as it is.
+ */
+const isFileSystemError = (error: unknown): error is NodeJS.ErrnoException => (
+  error instanceof Error && typeof (error as NodeJS.ErrnoException).syscall === 'string'
+);
+
+/**
+ * True when `text` holds `wanted` on lines of its own: an empty line, or an
+ * end of the text, stands on each side of it. CRLF and LF compare as equal.
+ */
+function holdsParagraph(text: string, wanted: string): boolean {
+  const withUnixLines = (value: string): string => value.replace(/\r\n/g, '\n');
+  return `\n\n${withUnixLines(text).trim()}\n\n`.includes(`\n\n${withUnixLines(wanted).trim()}\n\n`);
+}
+
 /** True for the notes a revision replaces: one at least, and each with text. */
 const isNoteList = (value: unknown): boolean => (
   Array.isArray(value) && value.length > 0 && value.every((note) => typeof note === 'string' && note.trim() !== '')
@@ -110,6 +131,12 @@ const refuse = (code: string, message: string): AppError => new AppError(message
 const skillExists = (proposal: AutoLearnProposal, skillDirectory: string): AppError => refuse(
   'AUTO_LEARN_SKILL_EXISTS',
   `A skill named "${proposal.name}" already exists at ${skillDirectory}.`,
+);
+
+/** The refusal of an approval whose write the file system refused. It names the file and the cause. */
+const unwritable = (targetPath: string, error: NodeJS.ErrnoException): AppError => refuse(
+  'AUTO_LEARN_FILE_UNWRITABLE',
+  `${targetPath} cannot be written: ${error.message}`,
 );
 
 /** The line ending a text is continued with: that of its last line, or of its first where the last has none, or `\n`. */
@@ -170,9 +197,11 @@ function holdsNotes(text: string, notes: string[], above: string, below: string)
 export function createAutoLearnProposalsService(dependencies: AutoLearnProposalsDependencies) {
   const proposalsDirectory = path.join(dependencies.dataDirectory, AUTO_LEARN_FILES.proposals);
 
+  /** The files of the proposals folder that a request can name. A file of any other name gets no card: nothing could decide it. */
   const readProposalFiles = async (): Promise<string[]> => {
     try {
-      return (await readdir(proposalsDirectory)).filter((name) => name.endsWith('.json'));
+      return (await readdir(proposalsDirectory))
+        .filter((name) => name.endsWith('.json') && PROPOSAL_ID.test(path.basename(name, '.json')));
     } catch {
       // No proposal was ever stored.
       return [];
@@ -181,7 +210,7 @@ export function createAutoLearnProposalsService(dependencies: AutoLearnProposals
 
   const readProposal = async (id: string): Promise<AutoLearnProposal> => {
     // The id is a file name. Anything but the worker's own ids could point elsewhere.
-    if (!/^[A-Za-z0-9-]+$/.test(id)) {
+    if (!PROPOSAL_ID.test(id)) {
       throw notFound();
     }
     try {
@@ -324,6 +353,12 @@ export function createAutoLearnProposalsService(dependencies: AutoLearnProposals
       }
       return { file, rewritten: rewriteNotes(targetPath, text, section, notes) };
     }
+    // An approval is applied once: one whose proposal stayed on the list finds its own note here the
+    // next time. The block is compared as it is read, whatever stands between its paragraphs, and
+    // the user's own text by its paragraphs.
+    if (section?.notes.includes(note) || holdsParagraph(text, note)) {
+      throw refuse('AUTO_LEARN_INSTRUCTION_EXISTS', `${targetPath} already holds this note. Dismiss the proposal.`);
+    }
     if (section) {
       if (section.notes.length >= NOTE_BUDGET) {
         throw refuse(
@@ -383,10 +418,8 @@ export function createAutoLearnProposalsService(dependencies: AutoLearnProposals
       // replaced, or to the group alone, where the server may do that.
       await chown(filePath, uid, gid).catch(() => chown(filePath, -1, gid)).catch(() => undefined);
     } catch (error) {
-      if (error instanceof AppError) {
-        throw error;
-      }
-      throw refuse('AUTO_LEARN_FILE_UNWRITABLE', `${targetPath} cannot be written: ${(error as Error).message}`);
+      // A refusal made above passes as it is, and so does a fault of the code.
+      throw isFileSystemError(error) ? unwritable(targetPath, error) : error;
     }
   };
 
@@ -451,7 +484,9 @@ export function createAutoLearnProposalsService(dependencies: AutoLearnProposals
         // A file the worker is still writing, or one that is not a proposal: no card.
       }
     }
-    proposals.sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+    // Oldest first. A stored proposal that names no time of its own stands in front of the others.
+    const readCreatedAt = ({ createdAt }: AutoLearnProposalCard): string => (typeof createdAt === 'string' ? createdAt : '');
+    proposals.sort((left, right) => readCreatedAt(left).localeCompare(readCreatedAt(right)));
     return { proposals };
   };
 
@@ -478,6 +513,27 @@ export function createAutoLearnProposalsService(dependencies: AutoLearnProposals
       // It is this approval's own folder, and the only one removed.
       await rm(skillDirectory, { recursive: true, force: true });
       throw error;
+    }
+  };
+
+  /**
+   * Takes a decided proposal off the list. `writtenPath` is the file an
+   * approval has written by then: where the proposal's own file cannot be
+   * removed, the answer says that the change is made.
+   */
+  const removeProposal = async (id: string, writtenPath?: string): Promise<void> => {
+    try {
+      await rm(path.join(proposalsDirectory, `${id}.json`), { force: true });
+    } catch (error) {
+      if (!isFileSystemError(error)) {
+        throw error;
+      }
+      throw refuse(
+        'AUTO_LEARN_PROPOSAL_NOT_REMOVED',
+        writtenPath
+          ? `${writtenPath} is written, and the proposal could not be removed: ${error.message}. Dismiss it once its file can be removed.`
+          : `The proposal could not be removed: ${error.message}`,
+      );
     }
   };
 
@@ -519,7 +575,8 @@ export function createAutoLearnProposalsService(dependencies: AutoLearnProposals
      * proposals still waiting. `reviewed` is what the user's card showed. The
      * project's files may have changed since, and with them the file the
      * proposal goes to: such an approval is refused, and the card is to be
-     * read again.
+     * read again. An approval is refused as well when its file cannot be
+     * written, or holds the instruction already. A refused proposal stays.
      */
     approve(id: string, reviewed: Pick<AutoLearnProposalCard, 'targetPath' | 'targetImports'>) {
       return decide(id, () => writeInTurn(async () => {
@@ -535,11 +592,14 @@ export function createAutoLearnProposalsService(dependencies: AutoLearnProposals
           });
         }
         if (proposal.kind === 'skill') {
-          await createSkill(targetPath, proposal);
+          // What the file system refused is answered with the file and the cause, and the proposal stays.
+          await createSkill(targetPath, proposal).catch((error: unknown) => {
+            throw isFileSystemError(error) ? unwritable(targetPath, error) : error;
+          });
         } else {
           await applyNoteChange(targetPath, await planNoteChange(proposal, targetPath, targetImports));
         }
-        await rm(path.join(proposalsDirectory, `${id}.json`), { force: true });
+        await removeProposal(id, targetPath);
         return list();
       }));
     },
@@ -548,7 +608,7 @@ export function createAutoLearnProposalsService(dependencies: AutoLearnProposals
     dismiss(id: string) {
       return decide(id, async () => {
         await readProposal(id);
-        await rm(path.join(proposalsDirectory, `${id}.json`), { force: true });
+        await removeProposal(id);
         return list();
       });
     },
